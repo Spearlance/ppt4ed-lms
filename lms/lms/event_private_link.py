@@ -26,6 +26,7 @@ from frappe.utils.password import get_encryption_key
 from lms.lms.utils import can_modify_event, get_lms_route
 
 CODE_LENGTH = 24
+CLIENT_MAX_LENGTH = 140
 
 EVENT_FIELDS = [
 	"name",
@@ -187,12 +188,19 @@ def _link_state(event: str) -> dict:
 	row = frappe.db.get_value(
 		"LMS Event",
 		event,
-		["private_registration_enabled", "private_registration_version", "paid_event", "published"],
+		[
+			"private_registration_enabled",
+			"private_registration_version",
+			"private_registration_client",
+			"paid_event",
+			"published",
+		],
 		as_dict=True,
 	)
 	enabled = bool(row.private_registration_enabled)
 	return {
 		"enabled": enabled,
+		"client": row.private_registration_client or "",
 		"url": private_link_url(event, row.private_registration_version) if enabled else None,
 		"paid_event": bool(row.paid_event),
 		"published": bool(row.published),
@@ -206,10 +214,17 @@ def get_private_link(event: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def set_private_link(event: str, enabled: int | str = 1, reset: int | str = 0) -> dict:
-	"""Turn the link on or off, or reset it (invalidates the old link)."""
+def set_private_link(
+	event: str, enabled: int | str = 1, reset: int | str = 0, client: str | None = None
+) -> dict:
+	"""Turn the link on or off, or reset it (invalidates the old link).
+
+	`client` names the client or group the event is for. It is an admin-only
+	label (event cards, the Private tab); attendees never see it. Left out,
+	the saved name is kept."""
 	_require_admin(event)
 	enabled, reset = cint(enabled), cint(reset)
+	was_enabled = cint(frappe.db.get_value("LMS Event", event, "private_registration_enabled"))
 	if enabled and frappe.db.get_value("LMS Event", event, "paid_event"):
 		frappe.throw(
 			_(
@@ -222,10 +237,17 @@ def set_private_link(event: str, enabled: int | str = 1, reset: int | str = 0) -
 		values["private_registration_version"] = (
 			cint(frappe.db.get_value("LMS Event", event, "private_registration_version")) + 1
 		)
+	if client is not None:
+		values["private_registration_client"] = str(client).strip()[:CLIENT_MAX_LENGTH]
 	# set_value, not save(): a settings form left open in another tab must not
 	# be able to overwrite these, and nothing else on the event changes.
 	frappe.db.set_value("LMS Event", event, values)
-	action = "reset" if reset else ("turned on" if enabled else "turned off")
+	if reset:
+		action = "reset"
+	elif bool(enabled) != bool(was_enabled):
+		action = "turned on" if enabled else "turned off"
+	else:
+		action = "client updated"
 	frappe.get_doc("LMS Event", event).add_comment(
 		"Info", f"Private registration link {action} by {frappe.session.user}"
 	)

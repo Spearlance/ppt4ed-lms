@@ -28,6 +28,19 @@
 		/>
 		<div class="flex items-center gap-2 flex-wrap">
 			<Badge
+				v-if="batch.private_registration_enabled"
+				variant="subtle"
+				theme="gray"
+				size="md"
+				class="self-start"
+				data-testid="event-private-badge"
+				:label="privateLabel"
+			>
+				<template #prefix>
+					<Lock class="h-3 w-3 stroke-1.5" />
+				</template>
+			</Badge>
+			<Badge
 				v-if="batch.event_type"
 				variant="subtle"
 				theme="blue"
@@ -92,7 +105,8 @@
 <script setup>
 import { Badge } from 'frappe-ui'
 import { formatTime } from '@/utils'
-import { Clock, Globe } from 'lucide-vue-next'
+import { Clock, Globe, Lock } from 'lucide-vue-next'
+import { computed } from 'vue'
 import DateRange from '@/components/Common/DateRange.vue'
 import CourseInstructors from '@/components/CourseInstructors.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
@@ -102,6 +116,12 @@ const props = defineProps({
 		type: Object,
 		default: null,
 	},
+})
+
+// Only LMS admins receive these two keys (lms.lms.utils.get_batches).
+const privateLabel = computed(() => {
+	const client = (props.batch?.private_registration_client || '').trim()
+	return client ? `${__('Private')}: ${client}` : __('Private')
 })
 </script>
 <style>

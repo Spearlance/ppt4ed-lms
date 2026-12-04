@@ -209,3 +209,32 @@ test('admin enrolls a member from the Dashboard dialog', async ({ page }) => {
 	await page.goto(`/lms/events/${eventName}#dashboard`)
 	await expect(page.getByText(STUDENT_EMAIL).or(page.getByText('Enrolled')).first()).toBeVisible()
 })
+
+test('admin names the client and sees the Private label in the Events list', async ({ page }) => {
+	const client = `Elks ${Date.now().toString(36)}`
+	await login(page, ADMIN_EMAIL)
+	await page.goto(`/lms/events/${eventName}#dashboard`)
+	await page.getByRole('button', { name: 'Private link' }).click()
+	const dialog = page.getByRole('dialog')
+	await dialog.getByLabel('Client or group').fill(client)
+	await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+	await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+
+	await page.goto('/lms/events')
+	await page.getByRole('button', { name: 'Private', exact: true }).click()
+	const card = page.locator(`a[href$="/lms/events/${eventName}"]`)
+	await expect(card).toBeVisible()
+	await expect(card.getByText(`Private: ${client}`)).toBeVisible()
+})
+
+test('a learner never receives the private label', async ({ browser }) => {
+	const page = await browser.newPage()
+	await login(page, STUDENT_EMAIL)
+	const rows = await api(page, 'lms.lms.utils.get_events', {
+		filters: { name: eventName },
+	})
+	expect(rows).toHaveLength(1)
+	expect(rows[0].private_registration_enabled).toBeUndefined()
+	expect(rows[0].private_registration_client).toBeUndefined()
+	await page.close()
+})
