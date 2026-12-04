@@ -2497,6 +2497,25 @@ def get_batches(filters: dict = None, start: int = 0, order_by: str = "start_dat
 	batches = attach_event_categories(batches)
 	batches = attach_event_days(batches)
 	batches = get_batch_card_details(batches)
+	batches = attach_private_registration_labels(batches)
+	return batches
+
+
+def attach_private_registration_labels(batches: list) -> list:
+	"""Tell LMS admins which events are private (registration by link only)
+	and which client each is for. Nobody else gets these keys."""
+	if not batches or not has_moderator_role():
+		return batches
+	rows = frappe.get_all(
+		"LMS Event",
+		filters={"name": ["in", [b.name for b in batches]], "private_registration_enabled": 1},
+		fields=["name", "private_registration_client"],
+	)
+	clients = {row.name: row.private_registration_client or "" for row in rows}
+	for batch in batches:
+		if batch.name in clients:
+			batch["private_registration_enabled"] = 1
+			batch["private_registration_client"] = clients[batch.name]
 	return batches
 
 

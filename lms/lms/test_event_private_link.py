@@ -21,7 +21,7 @@ from lms.lms.event_private_link import (
 	set_private_link,
 )
 from lms.lms.license import LicenseRequiredError
-from lms.lms.utils import get_event_details
+from lms.lms.utils import get_event_details, get_events
 
 REG_MODULE = "lms.lms.doctype.lms_event_registration.lms_event_registration"
 TITLE_PREFIX = "Garrett Test Private Link"
@@ -237,6 +237,35 @@ class TestEventPrivateLink(UnitTestCase):
 			set_private_link(event=self.event, enabled=0)
 		with self.assertRaises(frappe.PermissionError):
 			register_member(event=self.event, member=self.licensed)
+
+	def test_client_name_is_saved_and_kept(self):
+		state = set_private_link(event=self.event, enabled=1, client="  Florida Elks  ")
+		self.assertEqual(state["client"], "Florida Elks")
+		self.assertTrue(state["url"].endswith(self.code))
+		# Left out, the saved name stays (reset, on/off from older callers).
+		self.assertEqual(set_private_link(event=self.event, enabled=1, reset=1)["client"], "Florida Elks")
+		self.assertEqual(set_private_link(event=self.event, enabled=1, client="")["client"], "")
+
+	def test_only_admins_see_the_private_label_in_the_event_list(self):
+		set_private_link(event=self.event, enabled=1, client="Florida Elks")
+		other = self._make_event("B")
+		filters = {"title": ["like", f"{TITLE_PREFIX}%"]}
+
+		rows = {row.name: row for row in get_events(filters=dict(filters))}
+		self.assertEqual(rows[self.event].private_registration_enabled, 1)
+		self.assertEqual(rows[self.event].private_registration_client, "Florida Elks")
+		self.assertNotIn("private_registration_enabled", rows[other])
+
+		frappe.set_user(self.licensed)
+		rows = {row.name: row for row in get_events(filters=dict(filters))}
+		self.assertNotIn("private_registration_enabled", rows[self.event])
+		self.assertNotIn("private_registration_client", rows[self.event])
+		# The document API drops the field for them too (permlevel 1).
+		listed = frappe.get_list(
+			"LMS Event", filters={"name": self.event}, fields=["name", "private_registration_client"]
+		)
+		self.assertEqual(len(listed), 1)
+		self.assertNotIn("private_registration_client", listed[0])
 
 	def test_admin_enrolls_a_member(self):
 		result = register_member(event=self.event, member=self.unlicensed)

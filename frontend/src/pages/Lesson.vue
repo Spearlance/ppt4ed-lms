@@ -369,11 +369,15 @@
 							<LessonContent :content="lesson.data.instructor_notes" />
 						</div>
 						<div
-							v-if="lesson.data.content"
+							v-if="hasEditorContent"
 							@mouseup="toggleInlineMenu"
 							class="ProseMirror prose prose-table:table-fixed prose-td:p-2 prose-th:p-2 prose-td:border prose-th:border prose-td:border-outline-gray-2 prose-th:border-outline-gray-2 prose-td:relative prose-th:relative prose-th:bg-surface-gray-2 prose-sm max-w-none !whitespace-normal mt-8"
 						>
 							<div id="editor"></div>
+							<QuizBlock
+								v-if="showAttachedQuiz"
+								:quiz="lesson.data.quiz_id"
+							/>
 						</div>
 						<div
 							v-else
@@ -546,6 +550,7 @@ import { sessionStore } from '@/stores/session'
 import { useSidebar } from '@/stores/sidebar'
 import EditorJS from '@editorjs/editorjs'
 import LessonContent from '@/components/LessonContent.vue'
+import QuizBlock from '@/components/QuizBlock.vue'
 import CourseInstructors from '@/components/CourseInstructors.vue'
 import ProgressBar from '@/components/ProgressBar.vue'
 import CertificationLinks from '@/components/CertificationLinks.vue'
@@ -659,7 +664,8 @@ const setupLesson = (data) => {
 		initialProgress.value = data.membership?.progress || 0
 	}
 	lessonProgress.value = data.membership?.progress
-	if (data.content) editor.value = renderEditor('editor', data.content)
+	if (contentHasBlocks(data.content))
+		editor.value = renderEditor('editor', data.content)
 	if (
 		data.instructor_content &&
 		JSON.parse(data.instructor_content)?.blocks?.length > 1
@@ -673,6 +679,39 @@ const setupLesson = (data) => {
 	})
 	checkQuiz()
 }
+
+// The lesson editor auto-saves a single empty text block the moment someone
+// opens a lesson for editing. A lesson whose quiz or video is attached through
+// `quiz_id` / `youtube` (with a placeholder body) must keep rendering that,
+// not the empty block, so empty editor content counts as no content.
+const contentHasBlocks = (raw) => {
+	if (!raw) return false
+	try {
+		const blocks = JSON.parse(raw)?.blocks || []
+		return blocks.some(
+			(block) =>
+				!['markdown', 'paragraph'].includes(block.type) ||
+				String(block.data?.text || '').trim()
+		)
+	} catch (e) {
+		return true
+	}
+}
+
+const hasEditorContent = computed(() => contentHasBlocks(lesson.data?.content))
+
+// A quiz attached through `quiz_id` still shows when the lesson also has
+// written content, unless that content already embeds the same quiz.
+const showAttachedQuiz = computed(() => {
+	const quiz = lesson.data?.quiz_id
+	if (!quiz || !hasEditorContent.value) return false
+	try {
+		const blocks = JSON.parse(lesson.data.content)?.blocks || []
+		return !blocks.some((b) => b.type === 'quiz' && b.data?.quiz === quiz)
+	} catch (e) {
+		return false
+	}
+})
 
 const checkQuiz = () => {
 	if (!editor.value && lesson.body) {

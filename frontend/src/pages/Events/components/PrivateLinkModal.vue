@@ -29,6 +29,28 @@
 					<div class="flex items-end gap-2">
 						<FormControl
 							class="flex-1"
+							:label="__('Client or group')"
+							type="text"
+							v-model="client"
+							:placeholder="__('e.g. Florida Elks')"
+							maxlength="140"
+							data-testid="private-link-client"
+						/>
+						<Button
+							:label="__('Save')"
+							:loading="saving"
+							:disabled="!clientChanged"
+							@click="update(1, 0)"
+						>
+							{{ __('Save') }}
+						</Button>
+					</div>
+					<p class="text-xs text-ink-gray-5">
+						{{ __('Only admins see this. It labels the event in the Events list so you can tell who it is for.') }}
+					</p>
+					<div class="flex items-end gap-2">
+						<FormControl
+							class="flex-1"
 							:label="__('Link')"
 							type="text"
 							:model-value="link.data.url"
@@ -65,7 +87,15 @@
 					</div>
 				</template>
 
-				<div v-else-if="link.data">
+				<div v-else-if="link.data" class="space-y-3">
+					<FormControl
+						:label="__('Client or group (optional, only admins see this)')"
+						type="text"
+						v-model="client"
+						:placeholder="__('e.g. Florida Elks')"
+						maxlength="140"
+						data-testid="private-link-client"
+					/>
 					<Button
 						:label="__('Create private link')"
 						variant="solid"
@@ -85,7 +115,7 @@
 // derived server-side (lms/lms/event_private_link.py); this only turns it on
 // or off, resets it and copies it.
 import { Button, call, createResource, Dialog, ErrorMessage, FormControl, toast } from 'frappe-ui'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 const show = defineModel()
 
@@ -95,12 +125,20 @@ const props = defineProps({
 
 const saving = ref(false)
 const errorMessage = ref('')
+const client = ref('')
 
 const link = createResource({
 	url: 'lms.lms.event_private_link.get_private_link',
 	makeParams: () => ({ event: props.event }),
 	auto: true,
+	onSuccess(data) {
+		client.value = data?.client || ''
+	},
 })
+
+const clientChanged = computed(
+	() => (client.value || '').trim() !== (link.data?.client || '')
+)
 
 async function update(enabled, reset) {
 	errorMessage.value = ''
@@ -110,8 +148,10 @@ async function update(enabled, reset) {
 			event: props.event,
 			enabled,
 			reset,
+			client: (client.value || '').trim(),
 		})
 		link.setData(state)
+		client.value = state?.client || ''
 	} catch (err) {
 		errorMessage.value =
 			String(err?.messages?.[0] || err?.message || '').replace(/<[^>]+>/g, '') ||
