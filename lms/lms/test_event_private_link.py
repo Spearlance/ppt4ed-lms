@@ -260,11 +260,12 @@ class TestEventPrivateLink(UnitTestCase):
 		rows = {row.name: row for row in get_events(filters=dict(filters))}
 		self.assertNotIn("private_registration_enabled", rows[self.event])
 		self.assertNotIn("private_registration_client", rows[self.event])
-		# The client name is not readable through the document API either.
-		with self.assertRaises(frappe.PermissionError):
-			frappe.get_list(
-				"LMS Event", filters={"name": self.event}, fields=["private_registration_client"]
-			)
+		# The document API drops the field for them too (permlevel 1).
+		listed = frappe.get_list(
+			"LMS Event", filters={"name": self.event}, fields=["name", "private_registration_client"]
+		)
+		self.assertEqual(len(listed), 1)
+		self.assertNotIn("private_registration_client", listed[0])
 
 	def test_admin_enrolls_a_member(self):
 		result = register_member(event=self.event, member=self.unlicensed)

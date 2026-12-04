@@ -214,7 +214,8 @@ test('admin names the client and sees the Private label in the Events list', asy
 	const client = `Elks ${Date.now().toString(36)}`
 	await login(page, ADMIN_EMAIL)
 	await page.goto(`/lms/events/${eventName}#dashboard`)
-	await page.getByRole('button', { name: 'Private link' }).click()
+	// exact: registrant rows are buttons too, and one is named "... Private Link".
+	await page.getByRole('button', { name: 'Private link', exact: true }).click()
 	const dialog = page.getByRole('dialog')
 	await dialog.getByLabel('Client or group').fill(client)
 	await dialog.getByRole('button', { name: 'Save', exact: true }).click()
