@@ -248,8 +248,11 @@ const updateTabFilter = () => {
 	} else {
 		delete filters.value['start_date']
 		delete filters.value['published']
+		delete filters.value['private_registration_enabled']
 		orderBy.value = 'start_date desc'
-		if (currentTab.value == 'upcoming') {
+		if (currentTab.value == 'private') {
+			filters.value['private_registration_enabled'] = 1
+		} else if (currentTab.value == 'upcoming') {
 			filters.value['start_date'] = ['>=', dayjs().format('YYYY-MM-DD')]
 			filters.value['published'] = 1
 			orderBy.value = 'start_date'
@@ -320,6 +323,7 @@ const eventTabs = computed(() => {
 		tabs.push({ label: __('Upcoming'), value: 'upcoming' })
 		tabs.push({ label: __('Archived'), value: 'archived' })
 		tabs.push({ label: __('Unpublished'), value: 'unpublished' })
+		tabs.push({ label: __('Private'), value: 'private' })
 	} else if (user.data) {
 		tabs.push({ label: __('Enrolled'), value: 'enrolled' })
 	}

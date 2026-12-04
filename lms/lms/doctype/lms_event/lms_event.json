@@ -21,6 +21,7 @@
   "allow_self_enrollment",
   "private_registration_enabled",
   "private_registration_version",
+  "private_registration_client",
   "start_time",
   "end_time",
   "timezone",
@@ -658,6 +659,16 @@
    "no_copy": 1,
    "non_negative": 1,
    "read_only": 1
+  },
+  {
+   "description": "Which client or group this private event is for. Shown to LMS admins only, as a label on the event. Managed from the event Dashboard in the LMS.",
+   "fieldname": "private_registration_client",
+   "fieldtype": "Data",
+   "label": "Private Registration Client",
+   "length": 140,
+   "no_copy": 1,
+   "permlevel": 1,
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
@@ -678,7 +689,7 @@
    "link_fieldname": "payment_for_document"
   }
  ],
- "modified": "2026-11-24 12:00:00.000000",
+ "modified": "2026-12-04 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "LMS",
  "name": "LMS Event",
