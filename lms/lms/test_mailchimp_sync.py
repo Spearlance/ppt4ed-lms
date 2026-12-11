@@ -106,6 +106,20 @@ class SyncCase(UnitTestCase):
 		self.ledger[name] = status
 
 
+class TestOutcomeLog(UnitTestCase):
+	def test_outcomes_are_written_at_a_level_production_keeps(self):
+		with patch.object(frappe, "logger") as get_logger:
+			sync._log("sync", outcome="created")
+
+		logger = get_logger.return_value
+		logger.setLevel.assert_called_once_with("INFO")
+		logger.info.assert_called_once_with({"kind": "sync", "outcome": "created"})
+
+	def test_a_broken_logger_cannot_break_a_sync(self):
+		with patch.object(frappe, "logger", side_effect=OSError("disk full")):
+			sync._log("sync", outcome="created")
+
+
 class TestRouting(UnitTestCase):
 	def test_the_members_own_choice_decides(self):
 		self.assertEqual(list(sync.route({"notification_audience": "Parents / Caregivers"})), ["parents"])
