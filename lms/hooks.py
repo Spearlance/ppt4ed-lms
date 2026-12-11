@@ -126,7 +126,26 @@ doc_events = {
 	"Notification Log": {"on_change": "lms.lms.utils.publish_notifications"},
 	"User": {
 		"validate": "lms.lms.user.validate_username_duplicates",
-		"after_insert": "lms.lms.user.after_insert",
+		"after_insert": [
+			"lms.lms.user.after_insert",
+			"lms.lms.mailchimp_sync.on_user_insert",
+		],
+		"on_update": "lms.lms.mailchimp_sync.on_user_update",
+	},
+	# Mailchimp sync. Every handler is a no-op unless mailchimp_sync_enabled is
+	# set in site config, and none of them can raise (see lms/lms/mailchimp_sync.py).
+	"LMS Enrollment": {
+		"after_insert": "lms.lms.mailchimp_sync.on_enrollment_insert",
+		"on_update": "lms.lms.mailchimp_sync.on_enrollment_update",
+	},
+	"LMS Event Registration": {
+		"after_insert": "lms.lms.mailchimp_sync.on_event_registration_insert",
+	},
+	"LMS Certificate": {
+		"after_insert": "lms.lms.mailchimp_sync.on_certificate_insert",
+	},
+	"Community Event Registration": {
+		"after_insert": "lms.lms.mailchimp_sync.on_community_registration_insert",
 	},
 }
 
@@ -139,6 +158,7 @@ scheduler_events = {
 	],
 	"hourly": [
 		"lms.lms.ceu_transactions.sync_recent",
+		"lms.lms.mailchimp_sync.retry_parked",
 		"lms.lms.doctype.lms_course.lms_course.update_course_statistics",
 		"lms.lms.doctype.lms_live_class.lms_live_class.update_attendance",
 		"lms.lms.doctype.lms_event.lms_event.send_event_one_hour_reminder",

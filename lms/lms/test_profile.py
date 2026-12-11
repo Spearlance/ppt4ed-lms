@@ -6,7 +6,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import UnitTestCase
 
-from lms.lms.profile import update_profile
+from lms.lms.profile import as_consent, update_profile
 
 MEMBER = "garrett.test.profile1@example.com"
 OTHER = "garrett.test.profile2@example.com"
@@ -85,6 +85,35 @@ class TestProfileUpdate(UnitTestCase):
 		self.assertEqual(row.enabled, 1)
 		# Fields that were not sent are left alone.
 		self.assertEqual(frappe.db.get_value("User", MEMBER, "first_name"), "Garrett")
+
+	def test_member_opts_in_and_out_of_the_newsletter(self):
+		frappe.set_user(MEMBER)
+		saved = update_profile(user=MEMBER, fields={"marketing_consent": True})
+		self.assertEqual(saved["marketing_consent"], 1)
+		row = frappe.db.get_value("User", MEMBER, ["marketing_consent", "marketing_consent_on"], as_dict=True)
+		self.assertEqual(row.marketing_consent, 1)
+		self.assertIsNotNone(row.marketing_consent_on)
+
+		update_profile(user=MEMBER, fields={"marketing_consent": 0})
+		row = frappe.db.get_value("User", MEMBER, ["marketing_consent", "marketing_consent_on"], as_dict=True)
+		self.assertEqual(row.marketing_consent, 0)
+		self.assertIsNone(row.marketing_consent_on)
+
+	def test_admin_cannot_change_a_members_newsletter_choice(self):
+		frappe.set_user(ADMIN)
+		with self.assertRaises(frappe.PermissionError):
+			update_profile(user=MEMBER, fields={"headline": "Opted in by admin", "marketing_consent": 1})
+		self.assertEqual(frappe.db.get_value("User", MEMBER, "marketing_consent"), 0)
+
+		# The dialog always sends the box as it found it; that is not a change.
+		update_profile(user=MEMBER, fields={"headline": "Pediatric OT", "marketing_consent": False})
+		self.assertEqual(frappe.db.get_value("User", MEMBER, "headline"), "Pediatric OT")
+
+	def test_consent_values_from_forms(self):
+		for value in (True, 1, "1", "true", "on"):
+			self.assertEqual(as_consent(value), 1)
+		for value in (False, 0, "0", "false", "", None):
+			self.assertEqual(as_consent(value), 0)
 
 	def test_member_cannot_edit_someone_else(self):
 		frappe.set_user(MEMBER)

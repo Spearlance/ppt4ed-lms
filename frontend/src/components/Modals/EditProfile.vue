@@ -133,6 +133,17 @@
 								)
 							"
 						/>
+						<div v-if="isOwnProfile" data-testid="profile-newsletter">
+							<FormControl
+								v-model="profile.marketing_consent"
+								type="checkbox"
+								:label="
+									__(
+										'Email me the PPT4Ed newsletter with new courses, events and resources. You can unsubscribe at any time.'
+									)
+								"
+							/>
+						</div>
 						<div>
 							<div class="mb-1.5 text-sm text-ink-gray-5">
 								{{ __('Bio') }}
@@ -202,6 +213,7 @@ const profile = reactive({
 	signature_text: '',
 	credentials: '',
 	notification_audience: '',
+	marketing_consent: false,
 })
 
 const licenseTypeOptions = [
@@ -276,6 +288,8 @@ const saveProfile = () => {
 const normalize = (key, value) => {
 	const text = value == null ? '' : String(value)
 	if (key === 'bio' && !text.replace(/<[^>]*>/g, '').trim()) return ''
+	// A checkbox is true/false in the form and 1/0 on the server.
+	if (key === 'marketing_consent') return value && text !== '0' ? '1' : '0'
 	return text
 }
 const sameValue = (key, a, b) => normalize(key, a) === normalize(key, b)
@@ -321,6 +335,7 @@ watch(
 			profile.signature_text = newVal.signature_text || ''
 			profile.credentials = newVal.credentials || ''
 			profile.notification_audience = newVal.notification_audience || ''
+			profile.marketing_consent = Boolean(newVal.marketing_consent)
 			profile.image = newVal.user_image
 			isDirty.value = false
 		}

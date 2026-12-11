@@ -2463,6 +2463,7 @@ def get_profile_details(username: str):
 			"signature_text",
 			"credentials",
 			"notification_audience",
+			"marketing_consent",
 		],
 		as_dict=True,
 	)
@@ -3403,13 +3404,21 @@ def _validate_signup_target(target_type, target_slug, intent):
 	return plan_name, plan_price_id
 
 
-def _create_signup_user(email, full_name, password, target_type, target_slug, license=None):
+def _create_signup_user(
+	email, full_name, password, target_type, target_slug, license=None, marketing_consent=False
+):
 	"""Create the User row and persist signup attribution. Used by the immediate
 	(non-PPT) signup path AND by verify_ppt_signup after email verification.
 
 	`license` is the dict from lms.lms.license.normalize_license (or None when
 	the target did not require one); it lands on the User custom fields the
-	attendee export and certificate read."""
+	attendee export and certificate read.
+
+	`marketing_consent` is the newsletter checkbox on the signup form. It is
+	recorded with the time it was given and is what lets the Mailchimp sync
+	add this person to an audience."""
+	from lms.lms.profile import as_consent, marketing_consent_values
+
 	parts = full_name.split(None, 1)
 	first_name = parts[0]
 	last_name = parts[1] if len(parts) > 1 else ""
@@ -3424,6 +3433,7 @@ def _create_signup_user(email, full_name, password, target_type, target_slug, li
 		"user_type": "Website User",
 		"new_password": password,
 		**(license or {}),
+		**(marketing_consent_values(1) if as_consent(marketing_consent) else {}),
 	})
 	user.flags.ignore_permissions = True
 	user.flags.ignore_password_policy = True
@@ -3670,6 +3680,7 @@ def signup_and_enroll(
 	license_type: str | None = None,
 	license_state: str | None = None,
 	professional_license_number: str | None = None,
+	marketing_consent: bool | int | str | None = None,
 ):
 	"""Public signup. Creates a free LMS Student, logs them in, then either
 	enrolls them in `target_slug` or returns a Stripe checkout URL.
@@ -3721,7 +3732,15 @@ def signup_and_enroll(
 			license=license,
 		)
 
-	_create_signup_user(email, full_name, password, target_type, target_slug, license=license)
+	_create_signup_user(
+		email,
+		full_name,
+		password,
+		target_type,
+		target_slug,
+		license=license,
+		marketing_consent=marketing_consent,
+	)
 	frappe.db.commit()
 	frappe.local.login_manager.login_as(email)
 
