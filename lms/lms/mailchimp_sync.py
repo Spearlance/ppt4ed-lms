@@ -594,7 +594,11 @@ def process(lms_event, member=None, source_doctype=None, source_name=None, retry
 def _log(kind, **values):
 	"""logs/mailchimp.log. Contacts appear as their Mailchimp hash, not their address."""
 	try:
-		frappe.logger("mailchimp", allow_site=True, file_count=10).info({"kind": kind, **values})
+		logger = frappe.logger("mailchimp", allow_site=True, file_count=10)
+		# Frappe's default level is ERROR outside a dev server, which would
+		# drop every outcome line and leave an empty file.
+		logger.setLevel("INFO")
+		logger.info({"kind": kind, **values})
 	except Exception:
 		pass
 
