@@ -88,6 +88,17 @@
 						</p>
 						<LicenseFields v-model="license" />
 					</div>
+					<div data-testid="register-newsletter">
+						<FormControl
+							v-model="signup.marketing_consent"
+							type="checkbox"
+							:label="
+								__(
+									'Email me the PPT4Ed newsletter with new courses, events and resources. You can unsubscribe at any time.'
+								)
+							"
+						/>
+					</div>
 					<Button
 						class="w-full"
 						variant="solid"
@@ -292,6 +303,7 @@ const signup = reactive({
 	full_name: '',
 	email: '',
 	password: '',
+	marketing_consent: false,
 })
 
 const license = reactive({
@@ -315,6 +327,7 @@ watch(show, (next) => {
 		signup.full_name = ''
 		signup.email = props.prefillEmail || ''
 		signup.password = ''
+		signup.marketing_consent = false
 		license.license_type = ''
 		license.license_state = ''
 		license.professional_license_number = ''
@@ -362,6 +375,7 @@ async function submitSignup() {
 			target_type: props.targetType,
 			target_slug: props.targetSlug,
 			intent: props.intent,
+			marketing_consent: signup.marketing_consent ? 1 : 0,
 		}
 		if (props.requireLicense) {
 			// Sent unvalidated: the server answers "exists" (pivot to Log In)

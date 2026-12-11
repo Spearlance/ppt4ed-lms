@@ -12,6 +12,7 @@ import json
 
 import frappe
 from frappe import _
+from frappe.utils import cint, now_datetime
 
 from lms.lms.utils import has_moderator_role
 
@@ -36,6 +37,28 @@ PROFILE_FIELDS = (
 	"credentials",
 	"notification_audience",
 )
+
+# Newsletter opt-in. Saved through the same dialog, but only ever by the
+# member: an admin editing someone's profile cannot opt them in or out.
+MARKETING_CONSENT = "marketing_consent"
+
+
+def as_consent(value) -> int:
+	"""1 or 0 from whatever a form or an API client sent."""
+	if isinstance(value, str):
+		return 1 if value.strip().lower() in ("1", "true", "yes", "on") else 0
+	return 1 if value else 0
+
+
+def marketing_consent_values(value) -> dict:
+	"""User field values for an opt-in or opt-out. The date records the
+	latest opt-in and is cleared when consent is withdrawn."""
+	consent = as_consent(value)
+	return {
+		MARKETING_CONSENT: consent,
+		"marketing_consent_on": now_datetime() if consent else None,
+	}
+
 
 # Built-in accounts are only editable by themselves.
 PROTECTED_USERS = ("Administrator", "Guest")
@@ -73,6 +96,9 @@ def update_profile(user: str, fields: dict | str) -> dict:
 	if not frappe.db.exists("User", user):
 		frappe.throw(_("User {0} not found.").format(user), frappe.DoesNotExistError)
 
+	fields = dict(fields)
+	consent = fields.pop(MARKETING_CONSENT, None)
+
 	unknown = sorted(set(fields) - set(PROFILE_FIELDS))
 	if unknown:
 		frappe.throw(_("These fields cannot be edited here: {0}").format(", ".join(unknown)))
@@ -90,9 +116,15 @@ def update_profile(user: str, fields: dict | str) -> dict:
 			values[key] = None
 
 	doc = frappe.get_doc("User", user)
+	if consent is not None and as_consent(consent) != cint(doc.get(MARKETING_CONSENT)):
+		if frappe.session.user != user:
+			frappe.throw(
+				_("Only the member can change their own newsletter preference."), frappe.PermissionError
+			)
+		values.update(marketing_consent_values(consent))
 	doc.update(values)
 	# The role gate above is the permission check; Moderators and Global
 	# Admins have no write permission on User.
 	doc.save(ignore_permissions=True)
 
-	return {key: doc.get(key) for key in ("name", "full_name", *PROFILE_FIELDS)}
+	return {key: doc.get(key) for key in ("name", "full_name", *PROFILE_FIELDS, MARKETING_CONSENT)}

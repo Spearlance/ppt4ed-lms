@@ -558,6 +558,9 @@ def _confirm_community_event_registration(
     from lms.lms.signup_webhook import queue_signup_webhook
     queue_signup_webhook("Community Event Registration", registration)
 
+    from lms.lms.mailchimp_sync import queue_community_registration
+    queue_community_registration(registration)
+
 
 def _activate_subscription(plan, user, stripe_subscription_id, stripe_customer_id, company_name=None):
     """Create or activate a CEU Membership."""
