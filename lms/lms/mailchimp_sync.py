@@ -23,12 +23,12 @@ in both. Only what the member told the LMS decides it, never their address:
   (its Audience field, or CEU-bearing content). When that says nothing either,
   the member goes nowhere.
 
-Consent. The LMS records no marketing consent, so by default this never
-creates a contact: it only keeps existing subscribed contacts up to date.
-`mailchimp_new_contact_status` turns creation on once the client has decided
-what signing up means (see the docs). Whatever the setting, an unsubscribed,
-cleaned or archived contact is never written to, and no call here can change
-a subscription status.
+Consent. A contact is only created for a member who ticked the newsletter
+box (`User.marketing_consent`, set at signup or in Edit Profile). Without it
+this only keeps contacts that are already in the audience up to date. When a
+member unticks the box they are unsubscribed in both audiences. Nothing here
+can resubscribe anyone, and an unsubscribed, cleaned or archived contact is
+never written to.
 
 Journeys. `mailchimp_journeys` maps an LMS event and an audience to a journey
 step. It is empty by default and gated by `mailchimp_journeys_enabled`, so
@@ -90,7 +90,10 @@ PROFILE_FIELDS = (
 	"notification_audience",
 	"license_type",
 	"professional_license_number",
+	"marketing_consent",
 )
+# Raised when a member unticks the newsletter box. Not a journey event.
+CONSENT_WITHDRAWN = "consent_withdrawn"
 
 JOURNEY_SERVICE = "Mailchimp Journey"
 RETRY_SERVICE = "Mailchimp Retry"
@@ -110,8 +113,10 @@ def journeys_enabled():
 
 
 def new_contact_status():
-	"""Status given to a contact the LMS creates, or "" to never create one."""
-	status = str(conf("mailchimp_new_contact_status")).strip().lower()
+	"""Status given to a consenting member's new contact. "subscribed" unless
+	site config says otherwise ("pending" for Mailchimp's own confirmation
+	email); any other value, such as "none", switches creation off."""
+	status = str(conf("mailchimp_new_contact_status", "subscribed")).strip().lower()
 	return status if status in NEW_CONTACT_STATUSES else ""
 
 
@@ -237,6 +242,8 @@ def _sync_to_list(client, audience, list_id, contact):
 	wanted = _merge_fields(client, audience, list_id, contact)
 
 	if member is None:
+		if not contact.get("marketing_consent"):
+			return {"outcome": "skipped_no_consent", "status": None}
 		status = new_contact_status()
 		if not status:
 			return {"outcome": "skipped_creation_disabled", "status": None}
@@ -312,6 +319,26 @@ def _merge_tags(client, list_id):
 def _opted_out_in_lms(email):
 	"""Someone who used the unsubscribe link on an LMS email."""
 	return bool(frappe.db.exists("Email Unsubscribe", {"email": email, "global_unsubscribe": 1}))
+
+
+def unsubscribe_contact(email, client=None):
+	"""The member withdrew consent: stop marketing email in every audience,
+	whichever one they were routed to. Returns {audience: outcome}."""
+	client = client or MailchimpClient()
+	results = {}
+	for audience in (AUDIENCE_CEU, AUDIENCE_PARENTS):
+		list_id = get_list_id(audience)
+		if not list_id:
+			continue
+		member = client.get_member(list_id, email)
+		if not member:
+			results[audience] = "absent"
+		elif member.get("status") in ("subscribed", "pending"):
+			client.unsubscribe_member(list_id, email)
+			results[audience] = "unsubscribed"
+		else:
+			results[audience] = f"left_{member.get('status')}"
+	return results
 
 
 # -- journeys ---------------------------------------------------------------
@@ -531,7 +558,13 @@ def process(lms_event, member=None, source_doctype=None, source_name=None, retry
 			return
 
 		contact, account, item = _load(member, source_doctype, source_name)
-		if contact:
+		if contact and lms_event == CONSENT_WITHDRAWN:
+			# Read again here, not at queue time: if they ticked the box
+			# again before this job ran, there is nothing to undo.
+			if not contact["marketing_consent"]:
+				outcome = unsubscribe_contact(contact["email"])
+				_log("consent", contact=subscriber_hash(contact["email"]), outcome=outcome)
+		elif contact:
 			result = handle_event(lms_event, contact, account, item)
 			_log(
 				"sync",
@@ -673,6 +706,7 @@ def _load(member, source_doctype, source_name):
 		"first_name": (user.first_name or "").strip(),
 		"last_name": (user.last_name or "").strip(),
 		"license_type": (user.license_type or "").strip(),
+		"marketing_consent": bool(cint(user.marketing_consent)),
 	}
 	account = {
 		"notification_audience": user.notification_audience,
@@ -701,6 +735,9 @@ def _load_guardian(name):
 		"first_name": parts[0] if parts else "",
 		"last_name": parts[1] if len(parts) > 1 else "",
 		"license_type": "",
+		# The community RSVP form has no newsletter box, so a guardian is
+		# never created, only updated if they are already in the audience.
+		"marketing_consent": False,
 	}
 	return contact, {"community_guardian": True}, {"id": row.parent_event, "type": "Community Event"}
 
@@ -757,9 +794,10 @@ def on_user_update(doc, method=None):
 			return
 		if not any(doc.has_value_changed(field) for field in PROFILE_FIELDS):
 			return
+		withdrew = doc.has_value_changed("marketing_consent") and not cint(doc.get("marketing_consent"))
 	except Exception:
 		return
-	queue_event("profile_updated", member=doc.name)
+	queue_event(CONSENT_WITHDRAWN if withdrew else "profile_updated", member=doc.name)
 
 
 def on_enrollment_insert(doc, method=None):

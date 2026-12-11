@@ -13,7 +13,14 @@ from lms.lms.mailchimp import (
 
 KEY = "not-a-real-key-us8"
 EMAIL = "pat@example.com"
-CONTACT = {"email": EMAIL, "first_name": "Pat", "last_name": "Lee", "license_type": "OT"}
+CONTACT = {
+	"email": EMAIL,
+	"first_name": "Pat",
+	"last_name": "Lee",
+	"license_type": "OT",
+	"marketing_consent": True,
+}
+NO_CONSENT = {**CONTACT, "marketing_consent": False}
 MERGE_TAGS = {"first name": "FNAME", "last name": "LNAME", "provider type": "MMERGE10"}
 JOURNEY = {"event": "course_completed", "audience": "ceu", "journey_id": 3964, "step_id": 39080}
 
@@ -53,6 +60,10 @@ class FakeClient:
 	def update_member(self, list_id, email, merge_fields):
 		self.writes.append(("update", list_id, merge_fields))
 		self.members[(list_id, email)]["merge_fields"].update(merge_fields)
+
+	def unsubscribe_member(self, list_id, email):
+		self.writes.append(("unsubscribe", list_id))
+		self.members[(list_id, email)]["status"] = "unsubscribed"
 
 	def update_tags(self, list_id, email, add=(), remove=()):
 		self.writes.append(("tags", list_id, list(add)))
@@ -128,13 +139,35 @@ class TestRouting(UnitTestCase):
 
 
 class TestContactSync(SyncCase):
-	def test_no_contact_is_created_until_a_consent_policy_is_set(self):
+	def test_no_contact_is_created_without_the_members_consent(self):
+		client = FakeClient()
+		with _conf(mailchimp_new_contact_status="subscribed"):
+			result = sync.sync_contact(NO_CONSENT, ["ceu", "parents"], client=client)
+
+		self.assertEqual(result["ceu"]["outcome"], "skipped_no_consent")
+		self.assertEqual(result["parents"]["outcome"], "skipped_no_consent")
+		self.assertEqual(client.writes, [])
+
+	def test_a_consenting_member_is_subscribed_by_default(self):
 		client = FakeClient()
 		with _conf():
 			result = sync.sync_contact(CONTACT, ["ceu"], client=client)
 
-		self.assertEqual(result["ceu"]["outcome"], "skipped_creation_disabled")
-		self.assertEqual(client.writes, [])
+		self.assertEqual(result["ceu"]["outcome"], "created")
+		self.assertEqual(client.writes[0][:3], ("upsert", "LIST-CEU", "subscribed"))
+
+	def test_double_opt_in_can_be_chosen_in_config(self):
+		client = FakeClient()
+		with _conf(mailchimp_new_contact_status="pending"):
+			sync.sync_contact(CONTACT, ["ceu"], client=client)
+		self.assertEqual(client.writes[0][:3], ("upsert", "LIST-CEU", "pending"))
+
+	def test_an_existing_contact_is_kept_up_to_date_without_lms_consent(self):
+		client = FakeClient({("LIST-CEU", EMAIL): _member(FNAME="Patricia")})
+		with _conf():
+			result = sync.sync_contact(NO_CONSENT, ["ceu"], client=client)
+		self.assertEqual(result["ceu"]["outcome"], "updated")
+		self.assertEqual(client.writes, [("update", "LIST-CEU", {"FNAME": "Pat"})])
 
 	def test_a_new_contact_gets_the_configured_status_and_known_fields(self):
 		client = FakeClient()
@@ -152,9 +185,36 @@ class TestContactSync(SyncCase):
 		self.assertIn(("tags", "LIST-CEU", ["PPT4Ed LMS"]), client.writes)
 
 	def test_an_unknown_status_setting_creates_nothing(self):
-		client = FakeClient()
-		with _conf(mailchimp_new_contact_status="everyone"):
-			sync.sync_contact(CONTACT, ["ceu"], client=client)
+		for setting in ("everyone", "none"):
+			client = FakeClient()
+			with _conf(mailchimp_new_contact_status=setting):
+				result = sync.sync_contact(CONTACT, ["ceu"], client=client)
+			self.assertEqual(result["ceu"]["outcome"], "skipped_creation_disabled")
+			self.assertEqual(client.writes, [])
+
+	def test_withdrawing_consent_unsubscribes_in_every_audience(self):
+		client = FakeClient(
+			{("LIST-CEU", EMAIL): _member("subscribed"), ("LIST-PARENTS", EMAIL): _member("pending")}
+		)
+		with _conf():
+			result = sync.unsubscribe_contact(EMAIL, client=client)
+
+		self.assertEqual(result, {"ceu": "unsubscribed", "parents": "unsubscribed"})
+		self.assertEqual(client.writes, [("unsubscribe", "LIST-CEU"), ("unsubscribe", "LIST-PARENTS")])
+
+	def test_withdrawing_consent_leaves_other_contacts_alone(self):
+		client = FakeClient({("LIST-CEU", EMAIL): _member("cleaned")})
+		with _conf():
+			result = sync.unsubscribe_contact(EMAIL, client=client)
+
+		self.assertEqual(result, {"ceu": "left_cleaned", "parents": "absent"})
+		self.assertEqual(client.writes, [])
+
+	def test_ticking_the_box_again_does_not_resubscribe_through_the_api(self):
+		client = FakeClient({("LIST-CEU", EMAIL): _member("unsubscribed")})
+		with _conf():
+			result = sync.sync_contact(CONTACT, ["ceu"], client=client)
+		self.assertEqual(result["ceu"]["outcome"], "skipped_unsubscribed")
 		self.assertEqual(client.writes, [])
 
 	def test_someone_who_unsubscribed_from_lms_email_is_not_created(self):
@@ -323,9 +383,15 @@ class TestJourneys(SyncCase):
 
 	def test_a_contact_that_is_not_in_the_audience_is_not_enrolled(self):
 		client = FakeClient()
-		result = self._run(client)
+		result = self._run(client, mailchimp_new_contact_status="none")
 		self.assertEqual(client.triggered, [])
 		self.assertEqual(result["sync"], {"ceu": "skipped_creation_disabled"})
+
+	def test_a_newly_subscribed_member_can_enter_a_journey_straight_away(self):
+		client = FakeClient()
+		result = self._run(client)
+		self.assertEqual(result["sync"], {"ceu": "created"})
+		self.assertEqual(client.triggered, [(3964, 39080, EMAIL)])
 
 	def test_an_ambiguous_failure_is_parked_for_a_person_and_not_retried(self):
 		error = MailchimpTemporaryError("POST: HTTP 500", 500, ambiguous=True)
@@ -443,6 +509,15 @@ class TestQueueAndJob(SyncCase):
 			sync.process("account_registration", member=EMAIL)
 		load.assert_not_called()
 
+	def test_a_withdrawal_unsubscribes_unless_they_opted_back_in(self):
+		for contact, expected in ((NO_CONSENT, 1), (CONTACT, 0)):
+			with _conf(), patch.object(sync, "_load", return_value=(contact, {}, {})), patch.object(
+				sync, "unsubscribe_contact", return_value={}
+			) as unsubscribe, patch.object(sync, "handle_event") as handle:
+				sync.process(sync.CONSENT_WITHDRAWN, member=EMAIL)
+			self.assertEqual(unsubscribe.call_count, expected)
+			handle.assert_not_called()
+
 	def test_a_successful_retry_closes_its_parked_row(self):
 		loaded = (CONTACT, {"license_type": "OT"}, {})
 		done = {"audiences": {}, "sync": {}, "journeys": []}
@@ -475,12 +550,13 @@ class TestDocEvents(SyncCase):
 			queue.assert_not_called()
 
 	def test_a_profile_save_that_changes_nothing_relevant_is_ignored(self):
-		def user(changed):
+		def user(changed, consent=0):
 			return SimpleNamespace(
 				name=EMAIL,
 				flags=frappe._dict(),
 				is_new=lambda: False,
 				has_value_changed=lambda field: field in changed,
+				get=lambda field: consent,
 			)
 
 		with patch.object(sync, "queue_event") as queue:
@@ -488,6 +564,14 @@ class TestDocEvents(SyncCase):
 			queue.assert_not_called()
 			sync.on_user_update(user({"notification_audience"}))
 			queue.assert_called_once_with("profile_updated", member=EMAIL)
+
+		with patch.object(sync, "queue_event") as queue:
+			sync.on_user_update(user({"marketing_consent"}, consent=1))
+			queue.assert_called_once_with("profile_updated", member=EMAIL)
+
+		with patch.object(sync, "queue_event") as queue:
+			sync.on_user_update(user({"marketing_consent"}, consent=0))
+			queue.assert_called_once_with("consent_withdrawn", member=EMAIL)
 
 	def test_a_handler_given_a_broken_document_stays_quiet(self):
 		with patch.object(sync, "queue_event") as queue:

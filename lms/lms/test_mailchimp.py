@@ -134,6 +134,12 @@ class TestMailchimpClient(UnitTestCase):
 		self.assertEqual(session.calls[0]["method"], "PATCH")
 		self.assertEqual(session.calls[0]["json"], {"merge_fields": {"LNAME": "Lee"}})
 
+	def test_unsubscribed_is_the_only_status_the_client_can_set(self):
+		client, session = _client(Response(200, {}))
+		client.unsubscribe_member("LIST", EMAIL)
+		self.assertEqual(session.calls[0]["method"], "PATCH")
+		self.assertEqual(session.calls[0]["json"], {"status": "unsubscribed"})
+
 	def test_tags_are_added_and_removed_in_one_call(self):
 		client, session = _client(Response(204))
 		client.update_tags("LIST", EMAIL, add=["A"], remove=["B"])

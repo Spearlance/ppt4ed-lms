@@ -5,7 +5,8 @@ It keeps contacts in the right Mailchimp audience up to date and can start Mailc
 from LMS events.
 
 **Status (2026-12-11):** code complete and tested. Automatic sync and journey triggering are both
-**off by default** and stay off until the open questions at the bottom are answered.
+**off by default** (site config switches). Members opt in to the newsletter with a checkbox at signup
+or in Edit Profile; only members who ticked it are added to an audience.
 
 ## Architecture
 
@@ -32,11 +33,14 @@ block a signup, a purchase or a lesson.
 | `lms/lms/mailchimp_sync.py` | Routing, consent rules, contact sync, journey triggers, retry sweep, doc-event handlers |
 | `lms/lms/test_mailchimp.py` | Client tests (mocked HTTP) |
 | `lms/lms/test_mailchimp_sync.py` | Routing, sync, journey, queue and doc-event tests (in-memory Mailchimp) |
+| `lms/lms/profile.py`, `lms/lms/api.py` | Newsletter opt-in: saved at signup (`signup_and_enroll`) and in Edit Profile (`update_profile`) |
+| `lms/fixtures/custom_field.json` | `User.marketing_consent` (Check) and `User.marketing_consent_on` (Datetime) |
+| `frontend/src/pages/Signup.vue`, `components/Modals/RegisterModal.vue`, `components/Modals/EditProfile.vue`, `lms/templates/includes/register_modal.html` | The checkbox |
 | `lms/hooks.py` | `doc_events` for User, LMS Enrollment, LMS Event Registration, LMS Certificate, Community Event Registration; hourly `retry_parked` |
 | `lms/lms/ceu_stripe_webhooks.py` | One call so a paid community-event registration syncs once Stripe confirms it |
 
-No doctype, custom field, table or queue was added. Journey records and parked retries use Frappe's
-built-in `Integration Request` doctype.
+The only schema change is the two consent fields on User. No doctype, table or queue was added:
+journey records and parked retries use Frappe's built-in `Integration Request` doctype.
 
 ## Configuration
 
@@ -51,7 +55,7 @@ names them.
 | `mailchimp_client_list_id` | yes | | CEU Clients audience id: `a522a95102` ("PPT CEU/Provider Email List") |
 | `mailchimp_parent_list_id` | yes | | Parents audience id: `3badad4a70` ("Progressive Pediatric Therapy- Parent News") |
 | `mailchimp_sync_enabled` | no | `0` | Master switch for automatic sync. |
-| `mailchimp_new_contact_status` | no | empty | Status for contacts the LMS creates: `subscribed`, `pending` or `transactional`. Empty means the LMS never creates a contact. |
+| `mailchimp_new_contact_status` | no | `subscribed` | Status for a consenting member's new contact: `subscribed`, `pending` (Mailchimp sends its own confirmation email) or `transactional`. `none` switches creation off. |
 | `mailchimp_tags` | no | `["PPT4Ed LMS"]` | Tags put on every contact the LMS syncs. `[]` for none. |
 | `mailchimp_journeys_enabled` | no | `0` | Master switch for journey triggers. |
 | `mailchimp_journeys` | no | `[]` | Journey mappings, see below. |
@@ -107,14 +111,32 @@ Endpoint: `PUT /lists/{list_id}/members/{md5(lowercase email)}` to create, `PATC
 - A blank LMS value never overwrites a Mailchimp value. Provider Type is only filled when blank.
 - **Unsubscribed, cleaned and archived contacts are never written to**, not even their name or tags.
 - No call sets `status` on an existing contact, so the LMS cannot resubscribe anyone.
-- **New contacts:** the LMS has no marketing-consent field (signup records acceptance of terms
-  only), so by default it creates nobody and only maintains contacts already in the audience.
-  `mailchimp_new_contact_status` turns creation on. Both audiences are single opt-in, so `subscribed`
-  adds people straight to the mailing list, `pending` makes Mailchimp send its own confirmation
-  email, and `transactional` stores the contact without marketing permission.
+- **New contacts need consent.** A contact is created only for a member whose
+  `User.marketing_consent` is ticked. It is created as `subscribed` (both audiences are single
+  opt-in); set `mailchimp_new_contact_status` to `pending` for a Mailchimp confirmation email instead.
+- A member without consent is never created. If they are already in the audience from another
+  source, their name and tag are still kept up to date.
+- **Withdrawing consent** (unticking the box in Edit Profile) unsubscribes the member in both
+  audiences. This is the only status the LMS ever sets.
+- Ticking the box again after unsubscribing does **not** resubscribe through the API; Mailchimp
+  requires the person to rejoin through a Mailchimp form.
 - Someone who used the unsubscribe link on an LMS email (`Email Unsubscribe`, global) is not created.
 - Running the same sync twice makes no second write.
 - A changed email address creates or updates the new address. The old contact is left as it is.
+
+## Newsletter consent
+
+- Checkbox, unticked by default: "Email me the PPT4Ed newsletter with new courses, events and
+  resources. You can unsubscribe at any time."
+- Shown on the `/lms/signup` page, the Vue register modal, the register modal on public course and
+  event landing pages, and in Edit Profile (own profile only).
+- Stored on User as `marketing_consent` with `marketing_consent_on`, the time of the latest opt-in.
+- Only the member can change it. An admin editing someone's profile cannot opt them in or out.
+- Not covered: PPT staff signups that go through email verification (they can opt in from Edit
+  Profile), the legacy `/signup` Frappe form, and the community-event guest RSVP form. People from
+  those paths are never created in Mailchimp.
+- Existing members have no consent recorded. They are not added until they tick the box in Edit
+  Profile.
 
 ## LMS events
 
@@ -197,8 +219,8 @@ short queue, each making 2 to 4 calls, well inside that.
 ## Tests
 
 `bench --site <site> run-tests --module lms.lms.test_mailchimp` and
-`--module lms.lms.test_mailchimp_sync` (toggle `allow_tests` around the run on dev). 66 tests, all
-against mocked HTTP: authentication, invalid credentials, missing configuration, both audience ids,
+`--module lms.lms.test_mailchimp_sync` (toggle `allow_tests` around the run on dev). 75 tests, all
+against mocked HTTP, plus consent tests in `lms.lms.test_profile`: authentication, invalid credentials, missing configuration, both audience ids,
 routing, contact creation and update, consent and status handling, unsubscribed / cleaned / archived
 protection, idempotency, duplicate-event prevention, journey success and each failure class, rate
 limiting, and that no handler or job can raise.
@@ -209,10 +231,11 @@ merge fields and tags. No contact was created, changed or triggered.
 ## Production activation
 
 1. Answer the open questions below.
-2. Deploy the code (`/deploy-prod`). `hooks.py` changed: `bench clear-cache`, then restart backend,
+2. Deploy the code (`/deploy-prod`). It needs `migrate` (two User custom fields), a frontend build
+   (the checkbox), and because `hooks.py` changed: `bench clear-cache`, then restart backend,
    scheduler and both queue workers.
 3. `set-config` the API key and both audience ids; run `test_connection`.
-4. Decide `mailchimp_new_contact_status`, then `set-config mailchimp_sync_enabled 1`.
+4. `set-config mailchimp_sync_enabled 1`.
 5. For journeys: add the mapping, then `set-config mailchimp_journeys_enabled 1`.
 
 Enabling does not import existing users. Each member syncs the next time they raise an event. A
@@ -223,9 +246,8 @@ client's real lists.
 
 ## Open questions for the client
 
-1. **Consent.** What makes an LMS signup a marketing opt-in? Options: a new checkbox at signup
-   (needs a User field), the terms acceptance, or Mailchimp's confirmation email (`pending`). Until
-   this is answered the LMS creates no contacts.
+1. **Consent wording and existing members.** Is the checkbox text right? Existing members have no
+   consent on record: should they get an in-app prompt, or is Edit Profile enough?
 2. **Journey 3964 / step 39080.** Which audience is it built on, and which LMS event should start it?
 3. **Educators.** They are routed to the CEU audience (it has an "Educator" tag). Correct?
 4. **PPT staff.** Should staff accounts be kept out of both audiences? Today they follow the same

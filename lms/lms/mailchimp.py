@@ -233,6 +233,16 @@ class MailchimpClient:
 			json={"merge_fields": merge_fields},
 		)
 
+	def unsubscribe_member(self, list_id, email):
+		"""Stop marketing email to a contact who withdrew consent. This is the
+		only status the LMS ever sets on an existing contact, and there is
+		deliberately no method that goes the other way."""
+		return self.request(
+			"PATCH",
+			f"/lists/{list_id}/members/{subscriber_hash(email)}",
+			json={"status": "unsubscribed"},
+		)
+
 	def update_tags(self, list_id, email, add=(), remove=()):
 		tags = [{"name": name, "status": "active"} for name in add]
 		tags += [{"name": name, "status": "inactive"} for name in remove]

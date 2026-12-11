@@ -44,6 +44,17 @@
 						:required="true"
 						:description="__('At least 8 characters.')"
 					/>
+					<div data-testid="signup-newsletter">
+						<FormControl
+							v-model="form.marketing_consent"
+							type="checkbox"
+							:label="
+								__(
+									'Email me the PPT4Ed newsletter with new courses, events and resources. You can unsubscribe at any time.'
+								)
+							"
+						/>
+					</div>
 					<Button
 						class="w-full"
 						variant="solid"
@@ -76,6 +87,7 @@ const form = reactive({
 	full_name: '',
 	email: '',
 	password: '',
+	marketing_consent: false,
 })
 const submitting = ref(false)
 const errorMessage = ref('')
@@ -97,6 +109,7 @@ async function submit() {
 			password: form.password,
 			full_name: form.full_name.trim(),
 			intent: 'free',
+			marketing_consent: form.marketing_consent ? 1 : 0,
 		})
 		if (result?.status === 'logged_in') {
 			window.location.href = result.redirect_to || '/lms'
