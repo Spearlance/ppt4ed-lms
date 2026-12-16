@@ -105,6 +105,32 @@ class LMSCourse(WebsiteGenerator):
 	def validate_amount_and_currency(self):
 		if self.paid_course and (cint(self.course_price) < 0 or not self.currency):
 			frappe.throw(_("Amount and currency are required for paid courses."))
+		self.sync_checkout_price()
+
+	def sync_checkout_price(self):
+		"""Keep the price checkout charges equal to the price the page shows,
+		and refuse to publish a paid course nobody can buy.
+
+		The course form only edits `course_price`, while checkout used to read
+		only `amount_usd`: a course priced in the form showed $45 and failed
+		at "Buy this course"."""
+		if (self.currency or "").upper() == "USD":
+			self.amount_usd = flt(self.course_price)
+
+		if not (self.paid_course and self.published):
+			return
+
+		# Imported here: doctype modules must not import these at load time.
+		from lms.lms.ceu_coupon import MIN_CHARGE_CENTS, course_usd_price
+
+		if round(course_usd_price(self) * 100) < MIN_CHARGE_CENTS:
+			if (self.currency or "").upper() == "USD":
+				message = _("Set an Amount of at least $0.50 before publishing this paid course.")
+			else:
+				message = _(
+					"Checkout only charges in USD. Set the currency to USD before publishing this paid course."
+				)
+			frappe.throw(message, title=_("This course can't be purchased yet"))
 
 	def validate_certificate_signers(self):
 		"""At most two Certificate Signers per course (one per discipline).

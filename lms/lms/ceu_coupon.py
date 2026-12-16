@@ -40,7 +40,14 @@ ITEM_LABELS = {"LMS Course": "course", "LMS Event": "event"}
 
 
 def course_usd_price(course) -> float:
-	"""USD list price of a course doc. 0 when none is configured."""
+	"""USD list price of a course doc (or row). 0 when none is configured.
+
+	The course form and course page only know `course_price`, so for a USD
+	course that is the price. `amount_usd` is the USD equivalent of a course
+	priced in another currency. Rows passed here need all three fields.
+	"""
+	if (course.currency or "").upper() == "USD" and flt(course.course_price) > 0:
+		return flt(course.course_price)
 	return flt(course.amount_usd or 0)
 
 
