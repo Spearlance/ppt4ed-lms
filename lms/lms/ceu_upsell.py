@@ -29,6 +29,7 @@ import stripe
 from frappe import _
 from frappe.utils import cint, flt
 
+from lms.lms.ceu_coupon import course_usd_price
 from lms.lms.traffic_source import traffic_fields_from_metadata
 
 ORDER_BUMP = "Order Bump"
@@ -108,14 +109,14 @@ def get_upsell_course(course_name, user, discount_pct=None, exclude=None, parent
 		course = frappe.db.get_value(
 			"LMS Course",
 			candidate,
-			["published", "paid_course", "amount_usd", "disable_self_learning"],
+			["published", "paid_course", "course_price", "currency", "amount_usd", "disable_self_learning"],
 			as_dict=True,
 		)
 		if not course or not course.published or not course.paid_course:
 			continue
 		if course.disable_self_learning:
 			continue
-		if upsell_price_cents(course.amount_usd, discount_pct) < MIN_CHARGE_CENTS:
+		if upsell_price_cents(course_usd_price(course), discount_pct) < MIN_CHARGE_CENTS:
 			continue
 		if frappe.db.exists("LMS Enrollment", {"course": candidate, "member": user}):
 			continue
@@ -128,17 +129,18 @@ def describe_offer(upsell_course, discount_pct) -> dict:
 	course = frappe.db.get_value(
 		"LMS Course",
 		upsell_course,
-		["name", "title", "image", "short_introduction", "ceu_hours", "amount_usd"],
+		["name", "title", "image", "short_introduction", "ceu_hours", "course_price", "currency", "amount_usd"],
 		as_dict=True,
 	)
-	cents = upsell_price_cents(course.amount_usd, discount_pct)
+	list_price = course_usd_price(course)
+	cents = upsell_price_cents(list_price, discount_pct)
 	return {
 		"course": course.name,
 		"title": course.title,
 		"image": course.image,
 		"short_introduction": course.short_introduction,
 		"ceu_hours": course.ceu_hours,
-		"list_price_usd": flt(course.amount_usd),
+		"list_price_usd": list_price,
 		"offer_price_usd": cents / 100,
 		"offer_price_cents": cents,
 		"discount_pct": cint(discount_pct),
