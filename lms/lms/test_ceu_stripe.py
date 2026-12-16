@@ -4,6 +4,12 @@ from unittest.mock import patch, MagicMock
 
 
 class TestCEUStripe(UnitTestCase):
+    def setUp(self):
+        # The license gate has its own tests; mocked buyers here have no license.
+        gate = patch("lms.lms.license.require_complete_license")
+        gate.start()
+        self.addCleanup(gate.stop)
+
     def test_create_one_off_checkout_session_calls_stripe(self):
         from lms.lms.ceu_stripe import create_one_off_checkout
 

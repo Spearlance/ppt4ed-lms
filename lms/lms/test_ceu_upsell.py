@@ -119,6 +119,12 @@ class TestUpsellSelection(UnitTestCase):
 class TestCheckoutWithUpsells(UnitTestCase):
 	"""create_one_off_checkout with the flags on."""
 
+	def setUp(self):
+		# The license gate has its own tests; mocked buyers here have no license.
+		gate = patch("lms.lms.license.require_complete_license")
+		gate.start()
+		self.addCleanup(gate.stop)
+
 	def _checkout(self, settings, add_upsell=0, upsell_course="related-course"):
 		from lms.lms.ceu_stripe import create_one_off_checkout
 
@@ -554,6 +560,12 @@ def _mock_event(title="Test Event", amount=99.0):
 
 
 class TestEventUpsells(UnitTestCase):
+	def setUp(self):
+		# The license gate has its own tests; mocked buyers here have no license.
+		gate = patch("lms.lms.license.require_complete_license")
+		gate.start()
+		self.addCleanup(gate.stop)
+
 	def test_selection_reads_the_events_related_courses(self):
 		with patch("lms.lms.api._is_ppt_employee_email", return_value=False), \
 			patch("lms.lms.ceu_upsell.frappe.get_all", return_value=[]) as get_all:
