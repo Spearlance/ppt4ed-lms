@@ -13,22 +13,27 @@ is set, so a Mailchimp outage, a bad key or a bug here cannot block a signup,
 a purchase or a lesson. The job runs after the transaction commits.
 
 Routing. There are two audiences, CEU clients and parents, and a member can be
-in both. Only what the member told the LMS decides it, never their address:
+in both. What they signed up for and what they told the LMS decide it, never
+their address:
+
+* The content they signed up for: the Mailchimp boxes ticked in its settings.
+  With neither ticked, its Audience field, or CEU-bearing content.
 
 * CEU: they chose Healthcare Professionals or Educators as their audience,
   have a professional license on file, or hold an active CEU membership.
 * Parents: they chose Parents / Caregivers, or they registered a family for a
   community event.
-* When the account says nothing, the content they just signed up for decides
-  (its Audience field, or CEU-bearing content). When that says nothing either,
-  the member goes nowhere.
+* When neither the content nor the account says anything, the member goes
+  nowhere.
 
-Consent. A contact is only created for a member who ticked the newsletter
-box (`User.marketing_consent`, set at signup or in Edit Profile). Without it
-this only keeps contacts that are already in the audience up to date. When a
-member unticks the box they are unsubscribed in both audiences. Nothing here
-can resubscribe anyone, and an unsubscribed, cleaned or archived contact is
-never written to.
+Consent. Only a member who ticked the newsletter box
+(`User.marketing_consent`, set at signup or in Edit Profile) is subscribed.
+Someone who buys or signs up for content without ticking it is still added,
+as a non-subscribed ("transactional") contact that gets no marketing email,
+and is subscribed if they tick the box later. Any other event without consent
+only keeps existing contacts up to date. When a member unticks the box they
+are unsubscribed in both audiences. Nothing here can resubscribe anyone, and
+an unsubscribed, cleaned or archived contact is never written to.
 
 Journeys. `mailchimp_journeys` maps an LMS event and an audience to a journey
 step. It is empty by default and gated by `mailchimp_journeys_enabled`, so
@@ -76,6 +81,11 @@ EVENTS = (
 	"certificate_earned",
 )
 UNWIRED_EVENTS = ("course_purchase", "course_inactivity")
+
+# Buying or signing up for content adds the member with or without newsletter
+# consent. Without it they are added as NON_SUBSCRIBED.
+SIGNUP_EVENTS = ("course_enrollment", "resource_signup", "event_registration")
+NON_SUBSCRIBED = "transactional"
 
 NEW_CONTACT_STATUSES = ("subscribed", "pending", "transactional")
 # Statuses the LMS must leave completely alone.
@@ -168,18 +178,18 @@ def configured_journeys():
 def route(account, item=None):
 	"""Which audiences a member belongs in, as {audience: reason}.
 
-	What the account says wins. The content they signed up for is only
-	consulted when the account says nothing at all. Empty means unclear, and
-	an unclear member is added nowhere.
+	The content they signed up for always counts, and the account can add the
+	other audience: a therapist who takes a parent handout belongs in both.
+	Empty means unclear, and an unclear member is added nowhere.
 	"""
 	account = account or {}
-	audiences = {}
+	audiences = _route_item(item or {})
 
 	chosen = account.get("notification_audience")
 	if chosen == PARENT_AUDIENCE:
-		audiences[AUDIENCE_PARENTS] = "chose Parents / Caregivers"
+		audiences.setdefault(AUDIENCE_PARENTS, "chose Parents / Caregivers")
 	elif chosen in PROFESSIONAL_AUDIENCES:
-		audiences[AUDIENCE_CEU] = f"chose {chosen}"
+		audiences.setdefault(AUDIENCE_CEU, f"chose {chosen}")
 
 	if account.get("license_type") or account.get("professional_license_number"):
 		audiences.setdefault(AUDIENCE_CEU, "professional license on file")
@@ -188,10 +198,20 @@ def route(account, item=None):
 	if account.get("community_guardian"):
 		audiences.setdefault(AUDIENCE_PARENTS, "registered a family for a community event")
 
-	return audiences or _route_item(item or {})
+	return audiences
 
 
 def _route_item(item):
+	# The boxes in the content's settings are exact: once either is ticked,
+	# nothing about the content is inferred.
+	ticked = {}
+	if item.get("mailchimp_ceu"):
+		ticked[AUDIENCE_CEU] = "content is set to the CEU audience"
+	if item.get("mailchimp_parents"):
+		ticked[AUDIENCE_PARENTS] = "content is set to the Parents audience"
+	if ticked:
+		return ticked
+
 	audience = item.get("audience")
 	if audience == PARENT_AUDIENCE:
 		return {AUDIENCE_PARENTS: "signed up for parent content"}
@@ -242,11 +262,14 @@ def _sync_to_list(client, audience, list_id, contact):
 	wanted = _merge_fields(client, audience, list_id, contact)
 
 	if member is None:
-		if not contact.get("marketing_consent"):
+		consent = contact.get("marketing_consent")
+		if not consent and not contact.get("signed_up"):
 			return {"outcome": "skipped_no_consent", "status": None}
 		status = new_contact_status()
 		if not status:
 			return {"outcome": "skipped_creation_disabled", "status": None}
+		if not consent:
+			status = NON_SUBSCRIBED
 		if _opted_out_in_lms(email):
 			return {"outcome": "skipped_opted_out_in_lms", "status": None}
 		member = client.upsert_member(list_id, email, status, wanted) or {"status": status}
@@ -266,6 +289,8 @@ def _sync_to_list(client, audience, list_id, contact):
 		if changes:
 			client.update_member(list_id, email, changes)
 		outcome = "updated" if changes else "unchanged"
+		if _subscribe_if_now_consenting(client, list_id, contact, member):
+			outcome = "subscribed"
 
 	existing = {tag.get("name") for tag in member.get("tags") or []}
 	missing = [tag for tag in contact_tags() if tag not in existing]
@@ -275,6 +300,31 @@ def _sync_to_list(client, audience, list_id, contact):
 			outcome = "updated"
 
 	return {"outcome": outcome, "status": member.get("status"), "member": member}
+
+
+def _subscribe_if_now_consenting(client, list_id, contact, member):
+	"""Someone added without consent who has since ticked the newsletter box.
+	Only a non-subscribed contact qualifies, never one who unsubscribed."""
+	if not contact.get("marketing_consent") or member.get("status") != NON_SUBSCRIBED:
+		return False
+	status = new_contact_status()
+	if status in ("", NON_SUBSCRIBED) or _opted_out_in_lms(contact["email"]):
+		return False
+	client.subscribe_member(list_id, contact["email"], status)
+	member["status"] = status
+	return True
+
+
+def subscribe_existing(contact, audiences, client):
+	"""The same, for audiences the member's account does not route to: content
+	they bought earlier put them there. Returns {audience: outcome}."""
+	results = {}
+	for audience in audiences:
+		list_id = get_list_id(audience)
+		member = client.get_member(list_id, contact["email"]) if list_id else None
+		if member and _subscribe_if_now_consenting(client, list_id, contact, member):
+			results[audience] = "subscribed"
+	return results
 
 
 def _merge_fields(client, audience, list_id, contact):
@@ -471,12 +521,17 @@ def handle_event(lms_event, contact, account, item=None, client=None):
 	item = item or {}
 	audiences = route(account, item)
 	result = {"audiences": audiences, "sync": {}, "journeys": []}
-	if not audiences:
+	opted_in = lms_event == "profile_updated" and contact.get("marketing_consent")
+	if not audiences and not opted_in:
 		return result
 
 	client = client or MailchimpClient()
+	if opted_in:
+		others = [a for a in (AUDIENCE_CEU, AUDIENCE_PARENTS) if a not in audiences]
+		result["sync"] = subscribe_existing(contact, others, client)
+	contact = {**contact, "signed_up": lms_event in SIGNUP_EVENTS}
 	synced = sync_contact(contact, audiences, client=client)
-	result["sync"] = {audience: row["outcome"] for audience, row in synced.items()}
+	result["sync"].update({audience: row["outcome"] for audience, row in synced.items()})
 
 	if not journeys_enabled():
 		return result
@@ -763,7 +818,10 @@ def _is_ceu_member(user):
 
 def _course_item(course):
 	row = frappe.db.get_value(
-		"LMS Course", course, ["course_type", "audience", "paid_course", "ceu_hours"], as_dict=True
+		"LMS Course",
+		course,
+		["course_type", "audience", "paid_course", "ceu_hours", "mailchimp_ceu", "mailchimp_parents"],
+		as_dict=True,
 	)
 	if not row:
 		return {}
@@ -772,15 +830,28 @@ def _course_item(course):
 		"id": course,
 		"type": "Resource" if is_resource else "Course",
 		"audience": row.audience,
+		"mailchimp_ceu": cint(row.mailchimp_ceu),
+		"mailchimp_parents": cint(row.mailchimp_parents),
 		# Same test the license gate uses for "this course awards CEU credit".
 		"ceu_bearing": not is_resource and (bool(row.paid_course) or flt(row.ceu_hours) > 0),
 	}
 
 
 def _event_item(event):
-	audience = frappe.db.get_value("LMS Event", event, "audience")
-	# Every LMS event is a CEU event (see lms.lms.license).
-	return {"id": event, "type": "Event", "audience": audience, "ceu_bearing": True}
+	row = frappe.db.get_value(
+		"LMS Event", event, ["audience", "mailchimp_ceu", "mailchimp_parents"], as_dict=True
+	)
+	if not row:
+		return {}
+	return {
+		"id": event,
+		"type": "Event",
+		"audience": row.audience,
+		"mailchimp_ceu": cint(row.mailchimp_ceu),
+		"mailchimp_parents": cint(row.mailchimp_parents),
+		# Every LMS event is a CEU event (see lms.lms.license).
+		"ceu_bearing": True,
+	}
 
 
 # -- doc events (hooks.py) --------------------------------------------------

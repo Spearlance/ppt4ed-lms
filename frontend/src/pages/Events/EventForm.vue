@@ -368,6 +368,31 @@
 				</div>
 
 				<div class="px-5 pb-5 space-y-5 border-b mb-5">
+					<div class="text-lg text-ink-gray-9 font-semibold">
+						{{ __('Mailchimp Audience') }}
+					</div>
+					<div class="text-sm text-ink-gray-6">
+						{{
+							__(
+								'Where people who sign up are added. Only those who opted in to the newsletter are subscribed. Leave both unticked to choose automatically.'
+							)
+						}}
+					</div>
+					<div class="flex flex-col space-y-3" data-testid="mailchimp-audience">
+						<FormControl
+							v-model="batchDetail.doc.mailchimp_ceu"
+							type="checkbox"
+							:label="__('CEU / Provider audience')"
+						/>
+						<FormControl
+							v-model="batchDetail.doc.mailchimp_parents"
+							type="checkbox"
+							:label="__('Parents audience')"
+						/>
+					</div>
+				</div>
+
+				<div class="px-5 pb-5 space-y-5 border-b mb-5">
 					<div class="text-lg text-ink-gray-9 font-semibold mb-4">
 						{{ __('Conferencing') }}
 					</div>
@@ -750,6 +775,8 @@ const updateBatchData = () => {
 		'evaluation',
 		'show_signer_credentials',
 		'require_survey_for_credit',
+		'mailchimp_ceu',
+		'mailchimp_parents',
 	]
 	for (let idx in checkboxes) {
 		let key = checkboxes[idx]

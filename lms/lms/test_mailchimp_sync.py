@@ -61,6 +61,10 @@ class FakeClient:
 		self.writes.append(("update", list_id, merge_fields))
 		self.members[(list_id, email)]["merge_fields"].update(merge_fields)
 
+	def subscribe_member(self, list_id, email, status="subscribed"):
+		self.writes.append(("subscribe", list_id, status))
+		self.members[(list_id, email)]["status"] = status
+
 	def unsubscribe_member(self, list_id, email):
 		self.writes.append(("unsubscribe", list_id))
 		self.members[(list_id, email)]["status"] = "unsubscribed"
@@ -138,13 +142,34 @@ class TestRouting(UnitTestCase):
 	def test_a_community_event_guardian_is_a_parent(self):
 		self.assertEqual(list(sync.route({"community_guardian": True})), ["parents"])
 
-	def test_content_only_decides_when_the_account_is_silent(self):
+	def test_the_content_decides_when_the_account_is_silent(self):
 		parent_resource = {"audience": "Parents / Caregivers"}
 		self.assertEqual(list(sync.route({}, parent_resource)), ["parents"])
 		self.assertEqual(list(sync.route({}, {"audience": "Educators"})), ["ceu"])
 		self.assertEqual(list(sync.route({}, {"ceu_bearing": True})), ["ceu"])
-		# A professional who picks up a parent handout stays a professional.
-		self.assertEqual(list(sync.route({"license_type": "OT"}, parent_resource)), ["ceu"])
+
+	def test_the_content_counts_even_when_the_account_points_elsewhere(self):
+		parent_resource = {"audience": "Parents / Caregivers"}
+		self.assertEqual(set(sync.route({"license_type": "OT"}, parent_resource)), {"ceu", "parents"})
+		parent = {"notification_audience": "Parents / Caregivers"}
+		self.assertEqual(set(sync.route(parent, {"ceu_bearing": True})), {"ceu", "parents"})
+
+	def test_the_boxes_ticked_on_the_content_override_what_it_implies(self):
+		# A paid course aimed at parents, and a handout filed under Educators.
+		self.assertEqual(list(sync.route({}, {"ceu_bearing": True, "mailchimp_parents": 1})), ["parents"])
+		self.assertEqual(
+			list(sync.route({}, {"audience": "Parents / Caregivers", "mailchimp_ceu": 1})), ["ceu"]
+		)
+		both = {"mailchimp_ceu": 1, "mailchimp_parents": 1}
+		self.assertEqual(set(sync.route({}, both)), {"ceu", "parents"})
+		unticked = {"audience": "Educators", "mailchimp_ceu": 0, "mailchimp_parents": 0}
+		self.assertEqual(list(sync.route({}, unticked)), ["ceu"])
+
+	def test_the_boxes_are_read_from_courses_and_events(self):
+		row = frappe._dict(course_type="Resource", audience="", mailchimp_ceu=0, mailchimp_parents=1)
+		with patch.object(frappe, "db", SimpleNamespace(get_value=lambda *args, **kwargs: row)):
+			self.assertEqual(list(sync.route({}, sync._course_item("handout"))), ["parents"])
+			self.assertEqual(list(sync.route({}, sync._event_item("webinar"))), ["parents"])
 
 	def test_an_unclear_member_goes_nowhere(self):
 		self.assertEqual(sync.route({}), {})
@@ -161,6 +186,43 @@ class TestContactSync(SyncCase):
 		self.assertEqual(result["ceu"]["outcome"], "skipped_no_consent")
 		self.assertEqual(result["parents"]["outcome"], "skipped_no_consent")
 		self.assertEqual(client.writes, [])
+
+	def test_a_buyer_without_consent_is_added_but_not_subscribed(self):
+		for event in ("course_enrollment", "resource_signup", "event_registration"):
+			client = FakeClient()
+			with _conf():
+				result = sync.handle_event(event, NO_CONSENT, {}, {"mailchimp_parents": 1}, client=client)
+			self.assertEqual(result["sync"], {"parents": "created"})
+			self.assertEqual(client.writes[0][:3], ("upsert", "LIST-PARENTS", "transactional"))
+
+	def test_other_events_without_consent_still_create_nobody(self):
+		for event in ("account_registration", "profile_updated", "course_completed"):
+			client = FakeClient()
+			with _conf():
+				sync.handle_event(event, NO_CONSENT, {"license_type": "OT"}, {}, client=client)
+			self.assertEqual(client.writes, [])
+
+	def test_a_buyer_who_opts_in_later_is_subscribed_where_they_already_are(self):
+		# Nothing on the account says parent; the handout put them there.
+		client = FakeClient({("LIST-PARENTS", EMAIL): _member("transactional")})
+		with _conf():
+			result = sync.handle_event("profile_updated", CONTACT, {}, client=client)
+		self.assertEqual(result["sync"], {"parents": "subscribed"})
+		self.assertEqual(client.writes, [("subscribe", "LIST-PARENTS", "subscribed")])
+
+		client = FakeClient({("LIST-CEU", EMAIL): _member("transactional")})
+		with _conf():
+			result = sync.handle_event("course_enrollment", CONTACT, {}, {"mailchimp_ceu": 1}, client=client)
+		self.assertEqual(result["sync"], {"ceu": "subscribed"})
+
+	def test_buying_or_opting_in_never_resubscribes_anyone(self):
+		for status in ("unsubscribed", "cleaned", "archived"):
+			for contact in (CONTACT, NO_CONSENT):
+				for event in ("course_enrollment", "profile_updated"):
+					client = FakeClient({("LIST-CEU", EMAIL): _member(status)})
+					with _conf():
+						sync.handle_event(event, contact, {}, {"mailchimp_ceu": 1}, client=client)
+					self.assertEqual(client.writes, [])
 
 	def test_a_consenting_member_is_subscribed_by_default(self):
 		client = FakeClient()
@@ -315,11 +377,11 @@ class TestContactSync(SyncCase):
 
 
 class TestJourneys(SyncCase):
-	def _run(self, client, lms_event="course_completed", account=None, item=None, **conf):
+	def _run(self, client, lms_event="course_completed", account=None, item=None, contact=CONTACT, **conf):
 		settings = {"mailchimp_journeys_enabled": 1, "mailchimp_journeys": [JOURNEY]}
 		settings.update(conf)
 		with _conf(**settings):
-			return sync.handle_event(lms_event, CONTACT, account or {"license_type": "OT"}, item, client=client)
+			return sync.handle_event(lms_event, contact, account or {"license_type": "OT"}, item, client=client)
 
 	def test_journey_config_drops_anything_malformed(self):
 		entries = [
@@ -392,7 +454,7 @@ class TestJourneys(SyncCase):
 	def test_only_subscribed_contacts_are_enrolled(self):
 		for status in ("pending", "transactional", "unsubscribed", "cleaned"):
 			client = FakeClient({("LIST-CEU", EMAIL): _member(status)})
-			self._run(client)
+			self._run(client, contact=NO_CONSENT)
 			self.assertEqual(client.triggered, [], status)
 
 	def test_a_contact_that_is_not_in_the_audience_is_not_enrolled(self):

@@ -11,6 +11,8 @@
   "course_type",
   "resource_type",
   "audience",
+  "mailchimp_ceu",
+  "mailchimp_parents",
   "video_link",
   "tags",
   "column_break_3",
@@ -85,6 +87,20 @@
    "fieldtype": "Select",
    "label": "Audience",
    "options": "\nHealthcare Professionals\nEducators\nParents / Caregivers"
+  },
+  {
+   "default": "0",
+   "description": "People who sign up for this course or resource go to the CEU / Provider audience in Mailchimp. With neither Mailchimp box ticked, the audience is worked out from the course or resource itself.",
+   "fieldname": "mailchimp_ceu",
+   "fieldtype": "Check",
+   "label": "Mailchimp: CEU / Provider audience"
+  },
+  {
+   "default": "0",
+   "description": "People who sign up for this course or resource go to the Parents audience in Mailchimp.",
+   "fieldname": "mailchimp_parents",
+   "fieldtype": "Check",
+   "label": "Mailchimp: Parents audience"
   },
   {
    "fieldname": "description",
@@ -346,7 +362,7 @@
   }
  ],
  "make_attachments_public": 1,
- "modified": "2026-02-19 11:41:57.038869",
+ "modified": "2026-12-17 12:00:00.000000",
  "modified_by": "sayali@frappe.io",
  "module": "LMS",
  "name": "LMS Course",
