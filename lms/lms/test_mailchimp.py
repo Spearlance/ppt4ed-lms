@@ -140,6 +140,12 @@ class TestMailchimpClient(UnitTestCase):
 		self.assertEqual(session.calls[0]["method"], "PATCH")
 		self.assertEqual(session.calls[0]["json"], {"status": "unsubscribed"})
 
+	def test_opting_in_sets_only_the_status(self):
+		client, session = _client(Response(200, {}))
+		client.subscribe_member("LIST", EMAIL, "pending")
+		self.assertEqual(session.calls[0]["method"], "PATCH")
+		self.assertEqual(session.calls[0]["json"], {"status": "pending"})
+
 	def test_tags_are_added_and_removed_in_one_call(self):
 		client, session = _client(Response(204))
 		client.update_tags("LIST", EMAIL, add=["A"], remove=["B"])

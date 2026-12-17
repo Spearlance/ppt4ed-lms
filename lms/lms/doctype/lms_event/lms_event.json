@@ -34,6 +34,8 @@
   "category",
   "categories",
   "audience",
+  "mailchimp_ceu",
+  "mailchimp_parents",
   "section_break_cssv",
   "evaluation",
   "evaluation_end_date",
@@ -286,6 +288,20 @@
    "fieldtype": "Select",
    "label": "Audience",
    "options": "\nHealthcare Professionals\nEducators\nParents / Caregivers"
+  },
+  {
+   "default": "0",
+   "description": "People who sign up for this event go to the CEU / Provider audience in Mailchimp. With neither Mailchimp box ticked, the audience is worked out from the event itself.",
+   "fieldname": "mailchimp_ceu",
+   "fieldtype": "Check",
+   "label": "Mailchimp: CEU / Provider audience"
+  },
+  {
+   "default": "0",
+   "description": "People who sign up for this event go to the Parents audience in Mailchimp.",
+   "fieldname": "mailchimp_parents",
+   "fieldtype": "Check",
+   "label": "Mailchimp: Parents audience"
   },
   {
    "description": "These customisations will work on the main event page.",
@@ -689,7 +705,7 @@
    "link_fieldname": "payment_for_document"
   }
  ],
- "modified": "2026-12-04 12:00:00.000000",
+ "modified": "2026-12-17 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "LMS",
  "name": "LMS Event",

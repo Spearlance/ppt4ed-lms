@@ -194,6 +194,33 @@
 
 					<div class="pr-5 md:pr-10 pb-5 mb-5 space-y-5 border-b">
 						<div class="text-lg font-semibold text-ink-gray-9">
+							{{ __('Mailchimp Audience') }}
+						</div>
+						<div class="text-sm text-ink-gray-6">
+							{{
+								__(
+									'Where people who sign up are added. Only those who opted in to the newsletter are subscribed. Leave both unticked to choose automatically.'
+								)
+							}}
+						</div>
+						<div class="flex flex-col space-y-3" data-testid="mailchimp-audience">
+							<FormControl
+								v-model="courseResource.doc.mailchimp_ceu"
+								type="checkbox"
+								:label="__('CEU / Provider audience')"
+								@update:modelValue="makeFormDirty()"
+							/>
+							<FormControl
+								v-model="courseResource.doc.mailchimp_parents"
+								type="checkbox"
+								:label="__('Parents audience')"
+								@update:modelValue="makeFormDirty()"
+							/>
+						</div>
+					</div>
+
+					<div class="pr-5 md:pr-10 pb-5 mb-5 space-y-5 border-b">
+						<div class="text-lg font-semibold text-ink-gray-9">
 							{{ isResource ? __('About the Resource') : __('About the Course') }}
 						</div>
 						<FormControl
@@ -545,6 +572,8 @@ const updateCourseData = () => {
 		'featured',
 		'enable_certification',
 		'show_signer_credentials',
+		'mailchimp_ceu',
+		'mailchimp_parents',
 	]
 	for (let idx in checkboxes) {
 		let key = checkboxes[idx]

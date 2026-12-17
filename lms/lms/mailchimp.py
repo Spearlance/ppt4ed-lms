@@ -233,10 +233,18 @@ class MailchimpClient:
 			json={"merge_fields": merge_fields},
 		)
 
+	def subscribe_member(self, list_id, email, status="subscribed"):
+		"""Opt in a contact who was added without marketing consent and has now
+		given it. Only for a contact whose status is "transactional": the caller
+		checks, so someone who unsubscribed is never resubscribed."""
+		return self.request(
+			"PATCH",
+			f"/lists/{list_id}/members/{subscriber_hash(email)}",
+			json={"status": status},
+		)
+
 	def unsubscribe_member(self, list_id, email):
-		"""Stop marketing email to a contact who withdrew consent. This is the
-		only status the LMS ever sets on an existing contact, and there is
-		deliberately no method that goes the other way."""
+		"""Stop marketing email to a contact who withdrew consent."""
 		return self.request(
 			"PATCH",
 			f"/lists/{list_id}/members/{subscriber_hash(email)}",
