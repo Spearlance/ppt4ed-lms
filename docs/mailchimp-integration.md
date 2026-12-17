@@ -4,9 +4,10 @@ Native, server-side sync between the LMS and PPT's Mailchimp account. No Zapier 
 It keeps contacts in the right Mailchimp audience up to date and can start Mailchimp Customer Journeys
 from LMS events.
 
-**Status (2026-12-11):** code complete and tested. Automatic sync and journey triggering are both
-**off by default** (site config switches). Members opt in to the newsletter with a checkbox at signup
-or in Edit Profile; only members who ticked it are added to an audience.
+**Status (2026-12-17):** sync is on in production since 2026-12-11; journeys are off there, and both
+are off on dev. Both are **off by default** (site config switches). Members opt in to the newsletter with a checkbox at signup
+or in Edit Profile; only members who ticked it are subscribed. Buyers who did not are added as
+non-subscribed contacts.
 
 ## Architecture
 
@@ -39,7 +40,8 @@ block a signup, a purchase or a lesson.
 | `lms/hooks.py` | `doc_events` for User, LMS Enrollment, LMS Event Registration, LMS Certificate, Community Event Registration; hourly `retry_parked` |
 | `lms/lms/ceu_stripe_webhooks.py` | One call so a paid community-event registration syncs once Stripe confirms it |
 
-The only schema change is the two consent fields on User. No doctype, table or queue was added:
+Schema: two consent fields on User, and two audience checkboxes on LMS Course and LMS Event. No
+doctype, table or queue was added:
 journey records and parked retries use Frappe's built-in `Integration Request` doctype.
 
 ## Configuration
@@ -78,8 +80,15 @@ Never prints the key.
 
 ## Audience routing
 
-Decided only by what the member told the LMS, never by their email address. A member can be in both
-audiences; each is handled independently.
+Decided by the content a member signs up for plus what their account says, never by their email
+address. A member can be in both audiences; each is handled independently.
+
+**Content.** Course, resource and event settings have a "Mailchimp Audience" section with two
+checkboxes, CEU / Provider and Parents (`mailchimp_ceu`, `mailchimp_parents`). Ticked boxes are exact.
+With neither ticked, the content's Audience field decides, then whether it is CEU-bearing (any LMS
+event; a paid or CEU-hour course).
+
+**Account.** These add to whatever the content says:
 
 | Signal (existing LMS data) | Audience |
 |---|---|
@@ -89,9 +98,7 @@ audiences; each is handled independently.
 | Profile audience is Parents / Caregivers | Parents |
 | Guardian on a community event registration | Parents |
 
-When the account carries none of those, the content the member just signed up for decides: its
-Audience field, or CEU-bearing content (any LMS event; a paid or CEU-hour course). A professional who
-downloads a parent resource stays a professional, because the account signal wins.
+A professional who downloads a parent resource is in both audiences.
 
 When neither says anything (for example a bare `/lms/signup` with no audience chosen), the member is
 added to **neither** audience.
@@ -110,14 +117,18 @@ Endpoint: `PUT /lists/{list_id}/members/{md5(lowercase email)}` to create, `PATC
   insurance); the LMS does not read or write them.
 - A blank LMS value never overwrites a Mailchimp value. Provider Type is only filled when blank.
 - **Unsubscribed, cleaned and archived contacts are never written to**, not even their name or tags.
-- No call sets `status` on an existing contact, so the LMS cannot resubscribe anyone.
-- **New contacts need consent.** A contact is created only for a member whose
-  `User.marketing_consent` is ticked. It is created as `subscribed` (both audiences are single
-  opt-in); set `mailchimp_new_contact_status` to `pending` for a Mailchimp confirmation email instead.
-- A member without consent is never created. If they are already in the audience from another
-  source, their name and tag are still kept up to date.
+- The LMS cannot resubscribe anyone. It only sets `status` on an existing contact to opt in a
+  non-subscribed one who has ticked the box, or to unsubscribe one who unticked it.
+- **Subscribing needs consent.** A member whose `User.marketing_consent` is ticked is created as
+  `subscribed` (both audiences are single opt-in); set `mailchimp_new_contact_status` to `pending` for a Mailchimp confirmation email instead.
+- **Buyers without consent are added as non-subscribed** (`transactional`). This applies to course
+  and resource enrollments and event registrations, free or paid. They get no marketing email and
+  cannot enter a journey, but they do count toward the Mailchimp plan's contact limit. If they tick
+  the box later they are subscribed in every audience they are in.
+- On any other event a member without consent is not created. If they are already in the audience,
+  their name and tag are still kept up to date.
 - **Withdrawing consent** (unticking the box in Edit Profile) unsubscribes the member in both
-  audiences. This is the only status the LMS ever sets.
+  audiences.
 - Ticking the box again after unsubscribing does **not** resubscribe through the API; Mailchimp
   requires the person to rejoin through a Mailchimp form.
 - Someone who used the unsubscribe link on an LMS email (`Email Unsubscribe`, global) is not created.
@@ -133,10 +144,10 @@ Endpoint: `PUT /lists/{list_id}/members/{md5(lowercase email)}` to create, `PATC
 - Stored on User as `marketing_consent` with `marketing_consent_on`, the time of the latest opt-in.
 - Only the member can change it. An admin editing someone's profile cannot opt them in or out.
 - Not covered: PPT staff signups that go through email verification (they can opt in from Edit
-  Profile), the legacy `/signup` Frappe form, and the community-event guest RSVP form. People from
-  those paths are never created in Mailchimp.
-- Existing members have no consent recorded. They are not added until they tick the box in Edit
-  Profile.
+  Profile), the legacy `/signup` Frappe form, and the community-event guest RSVP form. Community-event
+  guardians are never created in Mailchimp.
+- Existing members have no consent recorded. They are not subscribed until they tick the box in Edit
+  Profile; their next purchase or content signup adds them as non-subscribed.
 
 ## LMS events
 
